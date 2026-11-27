@@ -1,7 +1,8 @@
 import Attendance from '../models/Attendance.js';
 import Class from '../models/Class.js';
 import ClassSession from '../models/ClassSession.js';
-import { closeSession, openSession } from '../services/attendance.js';
+import Course from '../models/Course.js';
+import { closeSession, openSession, rosterFilter } from '../services/attendance.js';
 import { audit, httpError, objectId } from '../utils/helpers.js';
 import { broadcast } from '../utils/live.js';
 
@@ -30,7 +31,21 @@ export async function open(req, res) {
   const classId = objectId(req.body?.class, 'class');
   const cls = await Class.findById(classId);
   if (!cls?.isActive) throw httpError(400, 'Class not found or inactive');
-  if (await ClassSession.exists({ class: classId, status: 'open' })) throw httpError(409, 'This class already has an open session');
+  const roster = await rosterFilter(classId);
+  const courseIds = await Course.find({ department: roster.department }).distinct('_id');
+  const siblingClasses = await Class.find({ course: { $in: courseIds }, batch: roster.batch, section: roster.section }).distinct('_id');
+  const openConflict = await ClassSession.findOne({ class: { $in: siblingClasses }, status: 'open' }).populate({
+    path: 'class',
+    populate: { path: 'course', select: 'code' },
+  });
+  if (openConflict) {
+    throw httpError(
+      409,
+      openConflict.class._id.equals(classId)
+        ? 'This class already has an open session'
+        : `Close the open session for ${openConflict.class.course?.code ?? 'another course'} (${roster.batch}/${roster.section}) first`
+    );
+  }
 
   const session = await openSession(classId, req.admin._id);
   await audit(req, 'session.open', 'ClassSession', session._id, { class: classId });

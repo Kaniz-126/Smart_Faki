@@ -160,7 +160,7 @@ export async function report(req, res) {
   if (groupBy === 'course') for (const c of await Course.find({ _id: { $in: ids } })) labels.set(String(c._id), `${c.code} · ${c.title}`);
   if (groupBy === 'department') for (const d of await Department.find({ _id: { $in: ids } })) labels.set(String(d._id), `${d.code} · ${d.name}`);
   if (groupBy === 'class') {
-    for (const c of await Class.find({ _id: { $in: ids } }).populate('course', 'code')) labels.set(String(c._id), `${c.course.code} · Batch ${c.batch} · Sec ${c.section}`);
+    for (const c of await Class.find({ _id: { $in: ids } }).populate('course', 'code')) labels.set(String(c._id), `${c.course?.code ?? 'Unknown'} · Batch ${c.batch} · Sec ${c.section}`);
   }
 
   const data = rows

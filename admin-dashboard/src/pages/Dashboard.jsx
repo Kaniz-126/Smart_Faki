@@ -1,13 +1,18 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { useLive, useLoad } from '../api.js';
 import { Badge, METHOD_LABEL, Notice, STATUS_LABEL, classLabel, fmtTime } from '../components/ui.jsx';
 
 const STATUSES = ['present', 'late', 'absent', 'excused'];
-const MODULES = ['rfid', 'fingerprint', 'tft', 'wifi', 'camera'];
+const MODULES = ['rfid', 'fingerprint', 'oled', 'rtc', 'tft', 'wifi', 'camera'];
 
 export default function Dashboard() {
   const { data, error, reload } = useLoad('/dashboard/summary');
   useLive({ attendance: reload, session: reload, device: reload });
+  useEffect(() => {
+    const t = setInterval(reload, 15_000); // offline is detected by silence, so refresh periodically
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const counts = data?.today;
   const total = counts ? STATUSES.reduce((n, s) => n + counts[s], 0) : 0;

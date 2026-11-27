@@ -1,16 +1,17 @@
 // Smart Attendance ESP32 terminal
-// RC522 card reader + AS608 fingerprint sensor + 3.5" ILI9488 touch screen, talking to the backend over Wi-Fi.
-// Wiring: README.md. Display pins: TFT_eSPI_User_Setup.h. Wi-Fi and device key: config.h.
-// Libraries: TFT_eSPI, MFRC522, Adafruit Fingerprint Sensor Library, ArduinoJson (v7).
+// RC522 card reader + R307S/AS608 fingerprint sensor + 1.3" SH1106 I2C OLED + DS3231 RTC, talking to the backend over Wi-Fi.
+// Wiring: README.md. Wi-Fi and device key: config.h.
+// Libraries: Adafruit SH110X, Adafruit GFX Library, MFRC522, Adafruit Fingerprint Sensor Library, ArduinoJson (v7).
 
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <SPI.h>
+#include <Wire.h>
 #include <LittleFS.h>
-#include <Preferences.h>
 #include <sys/time.h>
 #include <time.h>
-#include <TFT_eSPI.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SH110X.h>
 #include <MFRC522.h>
 #include <Adafruit_Fingerprint.h>
 #include <ArduinoJson.h>
@@ -20,21 +21,23 @@
 
 // ---------- pins (must match README.md) ----------
 const int PIN_RFID_SS = 5, PIN_RFID_RST = 27;
-const int PIN_BUZZER = 25;                         // active buzzer through an NPN transistor: HIGH = sound
+const int PIN_BUZZER = 25;                         // active buzzer through an NPN transistor or 3.3V module: HIGH = sound
+const int PIN_I2C_SDA = 32, PIN_I2C_SCL = 33;      // shared I2C bus: DS3231 RTC (0x68) + 1.3" SH1106 OLED (0x3C/0x3D)
+const int PIN_BOOT_BUTTON = 0;                     // built-in BOOT button toggles device info screen
+const bool USE_RGB_LED = false;                    // ponytail: off by default so GPIO 32/33 stay free for I2C (RTC + OLED)
 const int PIN_LED_R = 26, PIN_LED_G = 32, PIN_LED_B = 33;
 const bool LED_COMMON_ANODE = true;                // common leg on 3.3 V, so LOW lights a colour
-// AS608 uses Serial2 on its default pins: GPIO16 = RX2 (from sensor TX), GPIO17 = TX2 (to sensor RX).
+// R307S / AS608 uses Serial2 on its default pins: GPIO16 = RX2 (from sensor TX), GPIO17 = TX2 (to sensor RX).
 
 const unsigned long HEARTBEAT_MS = 5000, RESULT_MS = 3500, SAME_CARD_MS = 3000;
 const int QUEUE_MAX = 200;
 const char *QUEUE_FILE = "/queue.jsonl";
 
-TFT_eSPI tft;
+Adafruit_SH1106G oled(128, 64, &Wire, -1);
 MFRC522 rfid(PIN_RFID_SS, PIN_RFID_RST);
 Adafruit_Fingerprint finger(&Serial2);
-Preferences prefs;
 
-bool rfidOk = false, fingerOk = false, serverOk = false, clockSynced = false;
+bool rfidOk = false, fingerOk = false, rtcOk = false, oledOk = false, serverOk = false, clockSynced = false;
 bool methodRfid = true, methodFinger = true, methodFace = true;
 uint16_t fingerCapacity = 127;
 int queued = 0;
@@ -43,142 +46,143 @@ String lastCard, serverError;
 enum Screen { HOME, MESSAGE, INFO } screen = MESSAGE;
 String homeState;  // what the home screen last showed, to redraw only on change
 
-// ---------- LED and buzzer ----------
+// ---------- LED, buzzer, and DS3231 RTC ----------
 void led(bool r, bool g, bool b) {
+  if (!USE_RGB_LED) return;
   digitalWrite(PIN_LED_R, r != LED_COMMON_ANODE);
   digitalWrite(PIN_LED_G, g != LED_COMMON_ANODE);
   digitalWrite(PIN_LED_B, b != LED_COMMON_ANODE);
 }
 
+uint8_t bcd2dec(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
+uint8_t dec2bcd(uint8_t v) { return ((v / 10) << 4) | (v % 10); }
+
+// Reads UTC time from DS3231 (0x68) using built-in Wire.h; avoids extra library dependency.
+bool rtcRead(time_t &out) {
+  Wire.beginTransmission(0x68);
+  Wire.write(0x00);
+  if (Wire.endTransmission() != 0 || Wire.requestFrom((uint8_t)0x68, (uint8_t)7) != 7) return false;
+  struct tm t = {};
+  t.tm_sec = bcd2dec(Wire.read() & 0x7F);
+  t.tm_min = bcd2dec(Wire.read() & 0x7F);
+  t.tm_hour = bcd2dec(Wire.read() & 0x3F);
+  Wire.read();
+  t.tm_mday = bcd2dec(Wire.read() & 0x3F);
+  t.tm_mon = bcd2dec(Wire.read() & 0x1F) - 1;
+  t.tm_year = bcd2dec(Wire.read()) + 100;
+  if (t.tm_year < 124) return false;  // battery empty / unset (before 2024)
+  out = mktime(&t);
+  return true;
+}
+
+void rtcWrite(time_t nowSec) {
+  struct tm *t = gmtime(&nowSec);
+  if (!t || t->tm_year < 100) return;
+  Wire.beginTransmission(0x68);
+  Wire.write(0x00);
+  Wire.write(dec2bcd(t->tm_sec));
+  Wire.write(dec2bcd(t->tm_min));
+  Wire.write(dec2bcd(t->tm_hour));
+  Wire.write(dec2bcd(t->tm_wday + 1));
+  Wire.write(dec2bcd(t->tm_mday));
+  Wire.write(dec2bcd(t->tm_mon + 1));
+  Wire.write(dec2bcd(t->tm_year - 100));
+  Wire.endTransmission();
+}
+
 void beep(int ms) {
+  Serial.printf("Beep: %d ms\n", ms);
   digitalWrite(PIN_BUZZER, HIGH);
   delay(ms);
   digitalWrite(PIN_BUZZER, LOW);
 }
 
-// ---------- screens (480 x 320, landscape) ----------
-const uint16_t C_GREEN = 0x1C47, C_RED = 0xB0C3, C_ORANGE = 0xD3A0, C_BLUE = 0x2A2F, C_INK = 0x18E6;
-
-void showMessage(uint16_t bg, const String &title, const String &line1, const String &line2 = "", const String &line3 = "") {
-  tft.fillScreen(bg);
-  tft.setTextColor(TFT_WHITE, bg);
-  tft.setTextDatum(MC_DATUM);
-  tft.drawString(title, 240, 60, 4);
-  tft.drawFastHLine(60, 90, 360, TFT_WHITE);
-  tft.drawString(line1, 240, 140, 4);
-  tft.drawString(line2, 240, 185, 4);
-  tft.drawString(line3, 240, 230, 2);
-  screen = MESSAGE;
-  screenUntil = millis() + RESULT_MS;
+void beepTwice(int ms = 150) {
+  beep(ms);
+  delay(90);
+  beep(ms);
 }
 
-void drawButton(int x, const char *label, bool enabled) {
-  uint16_t fill = enabled ? C_BLUE : TFT_DARKGREY;
-  tft.fillRoundRect(x, 240, 200, 60, 10, fill);
-  tft.setTextColor(TFT_WHITE, fill);
-  tft.drawString(label, x + 100, 270, 4);
+// ---------- screens (128 x 64 monochrome SH1106 I2C OLED) ----------
+// Color tags kept so all message callers stay uniform across display types.
+const uint16_t C_GREEN = 1, C_RED = 2, C_ORANGE = 3, C_BLUE = 4, C_INK = 0;
+
+void oledHeader(const String &left, const String &right = "") {
+  oled.fillRect(0, 0, 128, 11, SH110X_WHITE);
+  oled.setTextSize(1);
+  oled.setTextWrap(false);
+  oled.setTextColor(SH110X_BLACK, SH110X_WHITE);
+  int maxLeft = right.length() ? max(1, 20 - (int)right.length()) : 21;
+  oled.setCursor(2, 2);
+  oled.print(left.substring(0, maxLeft));
+  if (right.length()) {
+    oled.setCursor(max(2, 126 - (int)right.length() * 6), 2);
+    oled.print(right);
+  }
+  oled.setTextColor(SH110X_WHITE);
+}
+
+void oledLine(int16_t y, const String &text) {
+  if (!text.length()) return;
+  oled.setCursor(0, y);
+  oled.print(text.substring(0, 21));
+}
+
+void showMessage(uint16_t bg, const String &title, const String &line1, const String &line2 = "", const String &line3 = "") {
+  screen = MESSAGE;
+  screenUntil = millis() + RESULT_MS;
+  if (!oledOk) return;
+  oled.clearDisplay();
+  oledHeader(title);
+  oledLine(16, line1);
+  if (line1.length() > 21 && !line2.length()) {
+    oledLine(27, line1.substring(21));
+    oledLine(42, line3);
+  } else {
+    oledLine(29, line2);
+    oledLine(43, line3);
+  }
+  oled.display();
 }
 
 void showHome() {
   bool online = WiFi.status() == WL_CONNECTED && serverOk;
-  String state = String(online) + methodRfid + methodFinger + methodFace + queued + rfidOk + fingerOk;
-  if (screen == HOME && state == homeState) return;  // nothing changed: avoid flicker
+  String state = String(online) + methodRfid + methodFinger + methodFace + queued + rfidOk + fingerOk + oledOk;
+  if (screen == HOME && state == homeState) return;  // nothing changed: avoid I2C redraw
   homeState = state;
   screen = HOME;
-
-  tft.fillScreen(C_INK);
-  tft.setTextDatum(ML_DATUM);
-  tft.setTextColor(TFT_WHITE, C_INK);
-  tft.drawString("SMART ATTENDANCE", 16, 22, 4);
-  tft.setTextDatum(MR_DATUM);
-  tft.setTextColor(online ? TFT_GREEN : TFT_RED, C_INK);
-  tft.drawString(online ? "ONLINE" : "OFFLINE", 464, 22, 4);
-  tft.drawFastHLine(0, 44, 480, TFT_DARKGREY);
-
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_WHITE, C_INK);
-  String prompt = methodRfid && rfidOk ? (methodFinger && fingerOk ? "Tap your card or place your finger" : "Tap your card")
-                                       : (methodFinger && fingerOk ? "Place your finger on the sensor" : "Use face recognition");
-  tft.drawString(prompt, 240, 110, 4);
-  tft.setTextColor(TFT_LIGHTGREY, C_INK);
-  tft.drawString(String("Card: ") + (!rfidOk ? "ERROR" : methodRfid ? "on" : "off") + "    Fingerprint: " +
-                     (!fingerOk ? "ERROR" : methodFinger ? "on" : "off") + "    Face: " + (methodFace ? "on" : "off"),
-                 240, 165, 2);
-  if (queued) {
-    tft.setTextColor(TFT_ORANGE, C_INK);
-    tft.drawString(String(queued) + " check-in(s) waiting to sync", 240, 200, 2);
-  }
-  drawButton(30, "FACE", methodFace);
-  drawButton(250, "INFO", true);
   led(!online, false, online);  // idle: blue online, red offline
+  if (!oledOk) return;
+
+  oled.clearDisplay();
+  oledHeader("SMART ATTEND", online ? "ONLINE" : "OFFLINE");
+  String prompt = methodRfid && rfidOk ? (methodFinger && fingerOk ? "Tap card or finger" : "Tap your card")
+                                       : (methodFinger && fingerOk ? "Place your finger" : "Use face camera");
+  oledLine(16, prompt);
+  oledLine(32, String("RF:") + (!rfidOk ? "ERR" : methodRfid ? "ON" : "OFF") + " FP:" +
+                   (!fingerOk ? "ERR" : methodFinger ? "ON" : "OFF") + " FC:" + (methodFace ? "ON" : "OFF"));
+  oledLine(50, queued ? (String("Queued: ") + String(queued) + " waiting") : String("[BOOT] Device info"));
+  oled.display();
 }
 
 void showInfo() {
-  tft.fillScreen(C_INK);
-  tft.setTextColor(TFT_WHITE, C_INK);
-  tft.setTextDatum(ML_DATUM);
-  tft.drawString("DEVICE INFORMATION", 16, 24, 4);
-  String lines[] = {
-      String("Device ID:  ") + DEVICE_ID,
-      "Firmware:  " + String(FIRMWARE_VERSION),
-      "Wi-Fi:  " + (WiFi.status() == WL_CONNECTED ? String(WIFI_SSID) + " (" + WiFi.RSSI() + " dBm)" : String("not connected")),
-      "IP address:  " + WiFi.localIP().toString(),
-      String("Server:  ") + SERVER_URL + (serverOk ? String("  OK") : "  " + serverError),
-      String("RFID reader:  ") + (rfidOk ? "OK" : "NOT FOUND") + "     Fingerprint:  " + (fingerOk ? "OK (" + String(fingerCapacity) + " slots)" : String("NOT FOUND")),
-      "Offline queue:  " + String(queued) + "     Clock synced:  " + (clockSynced ? "yes" : "no"),
-  };
-  for (int i = 0; i < 7; i++) tft.drawString(lines[i], 16, 75 + i * 30, 2);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_LIGHTGREY, C_INK);
-  tft.drawString("Tap anywhere to go back", 240, 300, 2);
   screen = INFO;
   screenUntil = millis() + 15000;
+  if (!oledOk) return;
+  oled.clearDisplay();
+  oledHeader("DEVICE INFO");
+  oledLine(14, String("ID:") + DEVICE_ID + " " + (WiFi.status() == WL_CONNECTED ? String(WiFi.RSSI()) + "dBm" : String("NoWiFi")));
+  oledLine(24, "IP:" + WiFi.localIP().toString());
+  oledLine(34, String("Srv:") + (serverOk ? String("OK") : serverError));
+  oledLine(44, String("RF:") + (rfidOk ? "OK" : "NO") + " FP:" + (fingerOk ? String(fingerCapacity) : "NO") + " RTC:" + (rtcOk ? "OK" : "NO"));
+  oledLine(54, "Q:" + String(queued) + " Clk:" + (clockSynced ? "OK" : "NO"));
+  oled.display();
 }
 
-// ---------- touch ----------
-const int PIN_BOOT_BUTTON = 0;  // the BOOT button on the DevKit
-
-bool bootPressedWithin(unsigned long ms) {
-  for (unsigned long until = millis() + ms; millis() < until; delay(20))
-    if (digitalRead(PIN_BOOT_BUTTON) == LOW) return true;
-  return false;
-}
-
-// Calibration waits for 4 corner taps, so it only starts when someone presses BOOT: a missing or
-// unwired touch panel must never freeze the terminal.
-void setupTouch() {
-  uint16_t cal[5] = {300, 3600, 300, 3600, 1};  // shortcut: rough default until calibrated once with BOOT
-  prefs.begin("touch", false);
-  bool stored = prefs.getBytes("cal", cal, sizeof cal) == sizeof cal;
-  pinMode(PIN_BOOT_BUTTON, INPUT_PULLUP);
-  Serial.println(stored ? "Touch: calibration loaded (hold BOOT now to redo it)" : "Touch: NOT calibrated, press BOOT within 8 s to calibrate");
-  showMessage(C_INK, "Starting...", stored ? "Hold BOOT to recalibrate touch" : "Press BOOT to calibrate touch", stored ? "" : "(or wait 8 s to skip)");
-  if (bootPressedWithin(stored ? 1500 : 8000)) {
-    Serial.println("Touch: calibrating, tap the corners on the screen");
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    tft.setTextDatum(MC_DATUM);
-    tft.drawString("Touch the corners as they appear", 240, 160, 4);
-    tft.calibrateTouch(cal, TFT_MAGENTA, TFT_BLACK, 15);
-    prefs.putBytes("cal", cal, sizeof cal);
-    Serial.printf("Touch: saved {%u, %u, %u, %u, %u}\n", cal[0], cal[1], cal[2], cal[3], cal[4]);
-  }
-  tft.setTouch(cal);
-  prefs.end();
-}
-
-void handleTouch() {
-  uint16_t x, y;
-  if (!tft.getTouch(&x, &y)) return;
-  if (screen == INFO || screen == MESSAGE) {
-    screenUntil = 0;  // any tap returns home
-  } else if (y >= 240 && y <= 300 && x >= 30 && x <= 230) {
-    if (methodFace) showMessage(C_BLUE, "FACE RECOGNITION", "Look at the laptop camera", "and turn your head slowly", "left and right. Result appears on the camera screen.");
-    else showMessage(C_RED, "FACE CHECK-IN IS OFF", "Use your card or finger");
-    screenUntil = millis() + 8000;
-  } else if (y >= 240 && y <= 300 && x >= 250 && x <= 450) {
-    showInfo();
-  }
+void handleBootButton() {
+  if (digitalRead(PIN_BOOT_BUTTON) != LOW) return;
+  if (screen == INFO || screen == MESSAGE) screenUntil = 0;  // dismiss early back to home
+  else showInfo();
   delay(250);  // debounce
 }
 
@@ -214,15 +218,31 @@ String nowIso() {
   return buf;
 }
 
-void heartbeat() {
-  JsonDocument body, reply;
+void buildHeartbeat(JsonDocument &body) {
   body["firmwareVersion"] = FIRMWARE_VERSION;
   JsonObject modules = body["modules"].to<JsonObject>();
   modules["rfid"] = rfidOk ? "ok" : "missing";
   modules["fingerprint"] = fingerOk ? "ok" : "missing";
-  modules["tft"] = "ok";  // the display cannot be read back (its MISO is unconnected), so it is assumed working
+  modules["rtc"] = rtcOk ? "ok" : "missing";
+  modules["oled"] = oledOk ? "ok" : "missing";
   modules["wifi"] = "ok";
   body["fingerprintCapacity"] = fingerCapacity;
+}
+
+// ponytail: keep-alive inside enrollment wait instead of full async state machine
+bool enrollmentAlive(const String &cmdId, unsigned long &nextPing) {
+  if (millis() < nextPing) return true;
+  nextPing = millis() + HEARTBEAT_MS;
+  JsonDocument body, reply;
+  buildHeartbeat(body);
+  if (post("heartbeat", body, reply) != 200) return true;  // transient blip: keep waiting locally
+  JsonVariant cmd = reply["data"]["command"];
+  return !cmd.isNull() && String(cmd["id"] | "") == cmdId;
+}
+
+void heartbeat() {
+  JsonDocument body, reply;
+  buildHeartbeat(body);
   bool wasOk = serverOk;
   int code = post("heartbeat", body, reply);
   if (code != 200) {
@@ -232,11 +252,14 @@ void heartbeat() {
   if (!wasOk) Serial.println("Server: online");
 
   JsonObject data = reply["data"];
-  // The server's clock is the only clock on an offline LAN (no internet NTP).
+  // The server's clock is authoritative; also sync the DS3231 backup clock if it drifted > 2 s.
   double serverMs = data["serverTime"];
-  timeval tv = {(time_t)(serverMs / 1000), 0};
+  time_t serverSec = (time_t)(serverMs / 1000);
+  time_t localNow = time(nullptr);
+  timeval tv = {serverSec, 0};
   settimeofday(&tv, nullptr);
   clockSynced = true;
+  if (rtcOk && (!localNow || labs((long)(serverSec - localNow)) > 2)) rtcWrite(serverSec);
   methodRfid = data["methods"]["rfid"];
   methodFinger = data["methods"]["fingerprint"];
   methodFace = data["methods"]["face"];
@@ -264,23 +287,44 @@ bool enqueue(JsonDocument &event) {
   return true;
 }
 
-// Send the oldest queued event; drop it only once the server has answered (accepted or rejected).
+// Send the oldest queued event; rewrite remaining lines without loading the whole file into RAM.
 void syncQueue() {
   File f = LittleFS.open(QUEUE_FILE, FILE_READ);
-  if (!f) return;
+  if (!f) { queued = 0; return; }
   String first = f.readStringUntil('\n');
-  String rest = f.readString();
-  f.close();
+  first.trim();
   JsonDocument event, reply;
   if (first.length() && deserializeJson(event, first) == DeserializationError::Ok) {
     int code = post("events", event, reply);
-    if (code < 0 || code >= 500) return;  // still offline: keep it
+    if (code < 0 || code >= 500) {
+      f.close();
+      return;  // still offline: keep it
+    }
     Serial.printf("Synced queued %s event: %s\n", (const char *)event["type"], (const char *)(reply["data"]["result"] | "rejected"));
   }
-  File w = LittleFS.open(QUEUE_FILE, FILE_WRITE);
-  w.print(rest);
-  w.close();
-  queued = countQueue();
+  File w = LittleFS.open("/queue.tmp", FILE_WRITE);
+  bool ok = (bool)w;  // check before close(): closed File evaluates to false
+  int remaining = 0;
+  if (ok) {
+    while (f.available()) {
+      String line = f.readStringUntil('\n');
+      line.trim();
+      if (line.length()) {
+        w.println(line);
+        remaining++;
+      }
+    }
+    w.close();
+  }
+  f.close();
+  if (ok) {
+    LittleFS.remove(QUEUE_FILE);
+    if (remaining) LittleFS.rename("/queue.tmp", QUEUE_FILE);
+    else LittleFS.remove("/queue.tmp");
+    queued = remaining;
+  } else {
+    queued = countQueue();
+  }
 }
 
 // ---------- attendance events ----------
@@ -317,7 +361,8 @@ void showResult(JsonObject data, const char *method) {
                : methodLabel + " check-in is turned off";
     showMessage(C_RED, title, name.length() ? name : why, name.length() ? why : String());
     led(true, false, false);
-    beep(400);
+    if (result == "unknown") beepTwice(150);
+    else beep(400);
   }
 }
 
@@ -373,7 +418,7 @@ void pollCard() {
 }
 
 void waitFingerRemoved() {
-  unsigned long until = millis() + 4000;
+  unsigned long until = millis() + 2500;
   while (finger.getImage() != FINGERPRINT_NOFINGER && millis() < until) delay(50);
 }
 
@@ -388,7 +433,7 @@ void pollFinger() {
     Serial.println("Fingerprint: no match");
     showMessage(C_RED, "NOT RECOGNISED", "This fingerprint is not registered");
     led(true, false, false);
-    beep(400);
+    beepTwice(150);
   } else {
     Serial.printf("Fingerprint: slot %d, confidence %d\n", finger.fingerID, finger.confidence);
     sendEvent("fingerprint", "", finger.fingerID);
@@ -397,20 +442,24 @@ void pollFinger() {
 }
 
 // ---------- enrollment commands from the dashboard ----------
-bool waitFingerImage(unsigned long ms) {
+// Returns 1 when a finger is ready, 0 on timeout, -1 when cancelled from the dashboard.
+int waitFingerImage(unsigned long ms, const String &cmdId, unsigned long &nextPing) {
   unsigned long until = millis() + ms;
   while (millis() < until) {
-    if (finger.getImage() == FINGERPRINT_OK) return true;
+    if (!enrollmentAlive(cmdId, nextPing)) return -1;
+    if (finger.getImage() == FINGERPRINT_OK) return 1;
     delay(50);
   }
-  return false;
+  return 0;
 }
 
-// Returns "" on success, otherwise the reason it failed.
-String enrollFinger(int slot, const String &name) {
+// Returns "" on success, otherwise the reason it failed (or "Cancelled").
+String enrollFinger(int slot, const String &name, const String &cmdId, unsigned long &nextPing) {
   for (int pass = 1; pass <= 2; pass++) {
     showMessage(C_BLUE, "FINGERPRINT ENROLLMENT", name, pass == 1 ? "Place your finger" : "Place the SAME finger again");
-    if (!waitFingerImage(20000)) return "No finger placed in time";
+    int waitRes = waitFingerImage(20000, cmdId, nextPing);
+    if (waitRes < 0) return "Cancelled";
+    if (waitRes == 0) return "No finger placed in time";
     if (finger.image2Tz(pass) != FINGERPRINT_OK) return "Image unclear, try again";
     if (pass == 1) {
       // One finger must never belong to two slots, or matching would return the wrong student.
@@ -426,20 +475,27 @@ String enrollFinger(int slot, const String &name) {
 }
 
 void runCommand(JsonObject cmd) {
-  String type = cmd["type"] | "", name = cmd["studentName"] | "";
+  String type = cmd["type"] | "", name = cmd["studentName"] | "", cmdId = cmd["id"] | "";
+  unsigned long nextPing = millis() + HEARTBEAT_MS;
   JsonDocument body, reply;
-  body["commandId"] = cmd["id"];
+  body["commandId"] = cmdId;
 
   if (type == "enroll_rfid") {
     showMessage(C_BLUE, "CARD ENROLLMENT", name, "Tap the new card on the reader");
     String uid;
-    for (unsigned long until = millis() + 60000; !uid.length() && millis() < until; delay(50)) uid = readCardUid();
+    bool cancelled = false;
+    for (unsigned long until = millis() + 60000; !uid.length() && millis() < until; delay(50)) {
+      if (!enrollmentAlive(cmdId, nextPing)) { cancelled = true; break; }
+      uid = readCardUid();
+    }
+    if (cancelled) { showMessage(C_INK, "CANCELLED", "Enrollment cancelled"); return; }
     body["success"] = uid.length() > 0;
     if (uid.length()) body["rfidUid"] = uid;
     else body["message"] = "No card tapped in time";
   } else if (type == "enroll_fingerprint") {
     int slot = cmd["templateId"];
-    String error = enrollFinger(slot, name);
+    String error = enrollFinger(slot, name, cmdId, nextPing);
+    if (error == "Cancelled") { showMessage(C_INK, "CANCELLED", "Enrollment cancelled"); return; }
     body["success"] = error.isEmpty();
     body["templateId"] = slot;
     if (error.length()) body["message"] = error;
@@ -475,40 +531,71 @@ void setup() {
   bool configMissing = strstr(WIFI_SSID, "your-") || strstr(DEVICE_KEY, "paste-");
   if (configMissing) Serial.println("!!! config.h still has the example values: fill it in, save, upload again");
 
+  pinMode(PIN_BOOT_BUTTON, INPUT_PULLUP);
   pinMode(PIN_BUZZER, OUTPUT);
-  pinMode(PIN_LED_R, OUTPUT);
-  pinMode(PIN_LED_G, OUTPUT);
-  pinMode(PIN_LED_B, OUTPUT);
-  led(false, false, false);
+  digitalWrite(PIN_BUZZER, LOW);
+  gpio_set_drive_capability((gpio_num_t)PIN_BUZZER, GPIO_DRIVE_CAP_3);
+  if (USE_RGB_LED) {
+    pinMode(PIN_LED_R, OUTPUT);
+    pinMode(PIN_LED_G, OUTPUT);
+    pinMode(PIN_LED_B, OUTPUT);
+    led(false, false, false);
+  }
+
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  Wire.beginTransmission(0x68);
+  rtcOk = Wire.endTransmission() == 0;
+  time_t rtcSec = 0;
+  if (rtcOk && rtcRead(rtcSec)) {
+    timeval tv = {rtcSec, 0};
+    settimeofday(&tv, nullptr);
+    clockSynced = true;
+    Serial.println("DS3231 RTC: OK, clock loaded");
+  } else {
+    Serial.println(rtcOk ? "DS3231 RTC: OK (time not set yet; will sync from server)" : "DS3231 RTC: NOT FOUND");
+  }
+
+  uint8_t oledAddr = 0;
+  for (uint8_t addr : {0x3C, 0x3D}) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) { oledAddr = addr; break; }
+  }
+  oledOk = oledAddr != 0 && oled.begin(oledAddr, true);
+  Serial.printf("SH1106 OLED: %s\n", oledOk ? "OK" : "NOT FOUND (will run headless until connected)");
 
   // Start joining Wi-Fi first; it connects in the background while the hardware initialises.
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
-  tft.init();
-  tft.setRotation(1);  // landscape 480 x 320
-  setupTouch();
-
-  SPI.begin(18, 19, 23);  // same bus as the display
+  SPI.begin(18, 19, 23);
   rfid.PCD_Init();
+  delay(50);
   byte version = rfid.PCD_ReadRegister(MFRC522::VersionReg);
   rfidOk = version != 0x00 && version != 0xFF;
-  Serial.printf("RC522: %s (version 0x%02X)\n", rfidOk ? "OK" : "NOT FOUND", version);
+  Serial.printf("RC522: %s (version 0x%02X)\n", rfidOk ? "OK" : "NOT FOUND (check soldering, 3.3V, SDA=5 SCK=18 MOSI=23 MISO=19 RST=27)", version);
 
-  finger.begin(57600);
-  fingerOk = finger.verifyPassword();
+  for (uint32_t baud : {57600UL, 9600UL, 115200UL}) {
+    finger.begin(baud);
+    Serial2.begin(baud, SERIAL_8N1, 16, 17);
+    if (finger.verifyPassword()) {
+      fingerOk = true;
+      Serial.printf("R307S/AS608: OK at %lu baud\n", (unsigned long)baud);
+      break;
+    }
+  }
   if (fingerOk && finger.getParameters() == FINGERPRINT_OK) fingerCapacity = finger.capacity;
-  Serial.printf("AS608: %s, capacity %d\n", fingerOk ? "OK" : "NOT FOUND", fingerCapacity);
+  Serial.printf("R307S/AS608: %s, capacity %d\n", fingerOk ? "OK" : "NOT FOUND", fingerCapacity);
 
   if (!LittleFS.begin(true)) Serial.println("LittleFS failed: offline queue disabled");
   queued = countQueue();
 
-  showMessage(configMissing ? C_RED : C_INK, configMissing ? "config.h NOT FILLED IN" : "Connecting to Wi-Fi", WIFI_SSID,
-              String("RFID: ") + (rfidOk ? "OK" : "NOT FOUND") + "   Fingerprint: " + (fingerOk ? "OK" : "NOT FOUND"));
+  showMessage(configMissing ? C_RED : C_INK, configMissing ? "config.h MISSING" : "Connecting Wi-Fi", WIFI_SSID,
+              String("RF:") + (rfidOk ? "OK" : "ERR") + " FP:" + (fingerOk ? "OK" : "ERR"));
   for (int i = 0; i < 30 && WiFi.status() != WL_CONNECTED; i++) delay(500);
   if (WiFi.status() == WL_CONNECTED) Serial.printf("Wi-Fi: connected, ESP32 IP %s\n", WiFi.localIP().toString().c_str());
   else Serial.printf("Wi-Fi: %s. Will keep retrying.\n", wifiReason(WiFi.status()));
+  beep(120);  // confirms buzzer still works after Wi-Fi & sensors start
   screenUntil = 0;
 }
 
@@ -523,7 +610,7 @@ void loop() {
     nextSync = millis() + 1000;
   }
   if (screen == HOME || millis() > screenUntil) showHome();  // on the home screen it redraws only when the status changed
-  handleTouch();
+  handleBootButton();
   if (rfidOk) pollCard();
   if (fingerOk) pollFinger();
 }

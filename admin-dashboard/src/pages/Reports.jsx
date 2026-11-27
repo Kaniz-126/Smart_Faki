@@ -2,12 +2,12 @@ import { Link, useSearchParams } from 'react-router';
 import { qs, useLoad } from '../api.js';
 import { Notice, Select, STATUS_LABEL, Waiting, classLabel, toOptions } from '../components/ui.jsx';
 
-const iso = (d) => d.toLocaleDateString('en-CA');
+const iso = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
 function presetRange(preset) {
-  const now = new Date();
-  if (preset === 'today') return { from: iso(now), to: iso(now) };
-  if (preset === 'week') return { from: iso(new Date(now.getTime() - 6 * 86_400_000)), to: iso(now) };
-  if (preset === 'month') return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) };
+  const today = iso();
+  if (preset === 'today') return { from: today, to: today };
+  if (preset === 'week') return { from: iso(new Date(Date.now() - 6 * 86_400_000)), to: today };
+  if (preset === 'month') return { from: `${today.slice(0, 8)}01`, to: today };
   return {};
 }
 

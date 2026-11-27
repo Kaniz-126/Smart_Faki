@@ -3,7 +3,7 @@ import { api, useLive, useLoad } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Badge, Notice, Select, fmtDateTime } from '../components/ui.jsx';
 
-const MODULES = ['rfid', 'fingerprint', 'tft', 'wifi', 'camera'];
+const MODULES = ['rfid', 'fingerprint', 'oled', 'rtc', 'tft', 'wifi', 'camera'];
 
 export default function Devices() {
   const { admin } = useAuth();
@@ -43,6 +43,13 @@ export default function Devices() {
     run(async () => {
       const r = await api(`/devices/${d._id}/rotate-key`, { method: 'POST' });
       setSecret({ deviceId: d.deviceId, apiKey: r.apiKey });
+    });
+
+  const remove = (d) =>
+    window.confirm(`Remove ${d.deviceId}? Its API key will stop working at once.`) &&
+    run(async () => {
+      await api(`/devices/${d._id}`, { method: 'DELETE' });
+      if (secret?.deviceId === d.deviceId) setSecret(null);
     });
 
   return (
@@ -104,6 +111,7 @@ export default function Devices() {
                     <button type="button" className="btn" onClick={() => run(() => api(`/devices/${d._id}`, { method: 'PATCH', body: { isActive: !d.isActive } }))}>
                       {d.isActive ? 'Disable' : 'Enable'}
                     </button>
+                    <button type="button" className="btn btn-danger" onClick={() => remove(d)}>Remove</button>
                   </td>
                 )}
               </tr>

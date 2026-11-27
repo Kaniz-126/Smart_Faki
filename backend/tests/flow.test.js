@@ -34,9 +34,11 @@ before(async () => {
 
 after(async () => {
   if (skip) return;
-  server.close();
-  await mongoose.connection.dropDatabase();
-  await mongoose.disconnect();
+  server?.close();
+  if (mongoose.connection.readyState === 1) {
+    await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  }
 });
 
 test('full attendance flow', { skip, timeout: 120_000 }, async () => {
@@ -72,6 +74,9 @@ test('full attendance flow', { skip, timeout: 120_000 }, async () => {
 
   const session = (await req('POST', '/api/sessions', { class: cls._id })).data;
   assert.equal((await req('POST', '/api/sessions', { class: cls._id })).status, 409);
+  const course2 = (await req('POST', '/api/courses', { code: 'CSE-102', title: 'Lab', department: dept._id })).data;
+  const cls2 = (await req('POST', '/api/classes', { course: course2._id, batch: '2024', section: 'A' })).data;
+  assert.equal((await req('POST', '/api/sessions', { class: cls2._id })).status, 409);
 
   const marked = (await scan('evt-00000002', { type: 'rfid', rfidUid: 'A1B2C3D4' })).data;
   assert.equal(marked.result, 'marked');
@@ -137,6 +142,11 @@ test('full attendance flow', { skip, timeout: 120_000 }, async () => {
   // Photo validation
   assert.equal((await req('PATCH', `/api/students/${s1._id}`, { photo: 'data:text/html;base64,PHNjcmlwdD4=' })).status, 400);
   assert.equal((await req('PATCH', `/api/students/${s1._id}`, { photo: 'data:image/jpeg;base64,/9j/4AAQ' })).status, 200);
+
+  // Device removal
+  const tempDev = (await req('POST', '/api/devices', { deviceId: 'TEMP-01', name: 'Temp' })).data.device;
+  assert.equal((await req('DELETE', `/api/devices/${tempDev._id}`)).status, 200);
+  assert.equal((await req('DELETE', `/api/devices/${tempDev._id}`)).status, 404);
 
   adminToken = null;
   assert.equal((await req('GET', '/api/students')).status, 401);

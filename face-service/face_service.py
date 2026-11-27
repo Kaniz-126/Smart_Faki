@@ -131,6 +131,10 @@ class FaceService:
         self.camera = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW if sys.platform == 'win32' else cv2.CAP_ANY)
         if not self.camera.isOpened():
             self.camera = None
+            return
+        # Cap at 640x480 so YuNet stays fast on 1080p webcams
+        self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
     def read_frame(self):
         if self.camera is None:
@@ -255,6 +259,8 @@ class FaceService:
         self.status = messages.get(reply['result'], (reply['result'], (0, 0, 255)))
         if reply['result'] in ('marked', 'already_marked'):
             self.cooldown[student] = time.time() + COOLDOWN_SECONDS
+        elif reply['result'] in ('inactive', 'no_session'):
+            self.cooldown[student] = time.time() + 5
 
     def draw(self, frame, faces):
         for f in faces:

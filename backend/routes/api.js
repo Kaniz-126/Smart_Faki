@@ -61,6 +61,7 @@ router.get('/devices', devices.list);
 router.post('/devices', superadmin, devices.create);
 router.patch('/devices/:id', superadmin, devices.update);
 router.post('/devices/:id/rotate-key', superadmin, devices.rotateKey);
+router.delete('/devices/:id', superadmin, devices.remove);
 
 router.get('/settings', settings.get);
 router.put('/settings', superadmin, settings.update);

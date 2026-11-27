@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import Device from '../models/Device.js';
 import { audit, httpError, objectId, pick } from '../utils/helpers.js';
+import { broadcast } from '../utils/live.js';
 
 export const hashKey = (key) => createHash('sha256').update(key).digest('hex');
 const newKey = () => randomBytes(24).toString('hex');
@@ -35,4 +36,12 @@ export async function rotateKey(req, res) {
   await device.save();
   await audit(req, 'device.rotate_key', 'Device', device._id);
   res.json({ success: true, data: { device, apiKey: key } });
+}
+
+export async function remove(req, res) {
+  const device = await Device.findByIdAndDelete(objectId(req.params.id));
+  if (!device) throw httpError(404, 'Device not found');
+  await audit(req, 'device.delete', 'Device', device._id, { deviceId: device.deviceId });
+  broadcast('device', { id: device._id, deleted: true });
+  res.json({ success: true, data: null });
 }

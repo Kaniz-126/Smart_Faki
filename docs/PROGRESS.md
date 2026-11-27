@@ -11,7 +11,7 @@ Hardware phases 1–6 wait. Software is built first, in this order:
 | S3 | Attendance core: settings, rules, duplicate prevention, multi-factor, devices API, enrollment handshake | ✅ Done 2026-11-27, covered by tests/flow.test.js |
 | S4 | Dashboard: login, layout, students, enrollment | ✅ Done 2026-11-27. Runs on Vite 7 (Vite 8's native binary is blocked by Windows Smart App Control) |
 | S5 | Dashboard: classes/sessions, live attendance (SSE), history + corrections, reports (CSV, print to PDF) | ✅ Done 2026-11-27 |
-| S6 | Dashboard: devices (key shown once), settings, admin profile + password change | ✅ Done 2026-11-27. Audit log is written but has no viewer page yet |
+| S6 | Dashboard: devices (key shown once), settings, admin profile + password change, audit log viewer | ✅ Done 2026-11-27 |
 | S7 | Python face service (OpenCV YuNet + SFace, head-turn liveness) | ✅ Code done 2026-11-27: 7 unit tests + backend integration pass with fake embeddings. Not yet tried with a real webcam |
 
 ### Face service: first run
@@ -69,9 +69,3 @@ Original phase list (hardware phases resume after S7):
 - Python 3.14.3 (face service may need a 3.12 venv)
 - Git: not installed
 - MongoDB: Atlas (local mongod.exe blocked by Smart App Control)
-
-## Pending hardware info
-- AS608 pin labels and voltage
-- ESP32 DevKit V1: 30 or 38 pins
-- Buzzer type (active/passive, voltage), RGB LED type (common anode/cathode)
-- Power supply details

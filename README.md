@@ -1,4 +1,4 @@
-﻿# Smart_Faki: Smart Biometric Attendance System
+# Smart_Faki: Smart Biometric Attendance System
 
 University attendance system. An ESP32 terminal reads RFID cards and fingerprints, the laptop's webcam does face recognition, and a Node.js + MongoDB server records attendance shown live on a React admin dashboard.
 
@@ -233,3 +233,160 @@ Touch calibration never blocks start-up. On the first boot, press the ESP32's **
 The Serial Monitor (115200 baud) prints the Wi-Fi name, server, module status and the reason Wi-Fi or the server cannot be reached. Open it, then press the **EN** (reset) button to see the boot log from the start.
 
 If colours or the image are wrong with `ILI9488_DRIVER`, this PCB is also sold with an ST7796S controller. Change it to `ST7796_DRIVER` in the setup file before changing any wiring.
+
+---
+
+## Step-by-Step Wiring Guide (Your Exact Hardware List)
+
+> **Your confirmed parts:** ESP32 DevKit V1, **R307S** fingerprint sensor, **RFID-RC522**, **1.3" I2C OLED (SH1106, 128×64)**, **Active Buzzer**, **DS3231 AT24C32 I2C RTC**, and **Laptop Webcam** (no ESP32-CAM needed). RGB LED is off (`USE_RGB_LED = false` in `terminal.ino`) so `GPIO 32` & `33` run the shared I2C bus (OLED + RTC). Note: If the 1.3" OLED is not plugged in yet, `terminal.ino` runs headless automatically and enables the screen as soon as you plug it in.
+
+### 1. Visual Connection Diagrams
+
+#### Option A: Device-by-Device Block Diagram (Which wire goes to which device)
+
+```mermaid
+flowchart LR
+  ESP["ESP32 DevKit V1"]
+
+  subgraph PWR["Power Rails (Breadboard)"]
+    V3["3.3V Rail (from ESP32 3V3)"]
+    V5["5V Rail (from ESP32 VIN)"]
+    GND["Common GND Rail (from ESP32 GND)"]
+  end
+
+  subgraph OLED["1.3in I2C OLED (SH1106 128x64)"]
+    OLED_PINS["GND=GND | VCC=3V3 | SCL=GPIO33 | SDA=GPIO32 (0x3C)"]
+  end
+
+  subgraph RTC["DS3231 AT24C32 RTC"]
+    RTC_PINS["VCC=3V3 | GND=GND | SDA=GPIO32 | SCL=GPIO33 (0x68)"]
+  end
+
+  subgraph RFID["RFID-RC522 (3.3V ONLY)"]
+    RFID_PINS["3.3V=3V3 | GND=GND | SDA=5 | RST=27 | SCK=18 | MOSI=23 | MISO=19"]
+  end
+
+  subgraph FP["R307S Fingerprint Sensor"]
+    FP_PINS["Pin1 5V(Red)=VIN | Pin2 GND(Black)=GND | Pin3 TXD(Yellow)=GPIO16 | Pin4 RXD(White)=GPIO17"]
+  end
+
+  subgraph BUZ["Active Buzzer"]
+    BUZ_PINS["SIG/+=GPIO25 | GND=GND"]
+  end
+
+  ESP --- PWR
+  ESP -->|"Shared I2C: GPIO 32 (SDA), 33 (SCL) + 3V3"| OLED
+  ESP -->|"Shared I2C: GPIO 32 (SDA), 33 (SCL) + 3V3"| RTC
+  ESP -->|"SPI: GPIO 5, 27, 18, 23, 19"| RFID
+  ESP -->|"UART2: GPIO 16, 17 + VIN 5V"| FP
+  ESP -->|"GPIO 25"| BUZ
+```
+
+#### Option B: Physical ESP32 DevKit V1 Board Map (Left & Right Pins, Top to Bottom)
+
+```
+                               ┌────────────────────────┐
+                               │    ESP32 DevKit V1     │
+                               │      (USB at bottom)   │
+                               ├──────────┬─────────────┤
+              (unused)    EN  ─┤ 1     30 ├─ D23 (GPIO23)├──► RFID-RC522: MOSI
+              (unused)    VP  ─┤ 2     29 ├─ D22 (GPIO22)│    (unused)
+              (unused)    VN  ─┤ 3     28 ├─ TX0         │    (USB serial - leave free)
+              (unused)   D34  ─┤ 4     27 ├─ RX0         │    (USB serial - leave free)
+              (unused)   D35  ─┤ 5     26 ├─ D21 (GPIO21)│    (unused)
+I2C SDA: OLED + DS3231 ◄► D32 ─┤ 6     25 ├─ D19 (GPIO19)◄──┤ RFID-RC522: MISO
+I2C SCL: OLED + DS3231 ◄── D33 ─┤ 7     24 ├─ D18 (GPIO18)├──► RFID-RC522: SCK
+    Active Buzzer: +   ◄── D25 ─┤ 8     23 ├─ D5  (GPIO5) ├──► RFID-RC522: SDA (SS)
+              (unused)   D26  ─┤ 9     22 ├─ TX2 (GPIO17)├──► R307S Fingerprint: RXD (Pin 4)
+      RFID-RC522: RST  ◄── D27 ─┤10     21 ├─ RX2 (GPIO16)◄──┤ R307S Fingerprint: TXD (Pin 3)
+              (unused)   D14  ─┤11     20 ├─ D4  (GPIO4) │    (unused)
+              (unused)   D12  ─┤12     19 ├─ D2          │    (unused)
+              (unused)   D13  ─┤13     18 ├─ D15         │    (unused)
+      Common GND Rail  ◄── GND ─┤14     17 ├─ GND         ├──► Common GND Rail (all module GNDs)
+  5V Rail (R307S Red)  ◄── VIN ─┤15     16 ├─ 3V3         ├──► 3.3V Rail (OLED + DS3231 + RC522)
+                               └──────────┴─────────────┘
+                                          │USB│
+                                          └───┘
+```
+
+> **Shared I2C bus (`D32`, `D33`):** Put `D32 (SDA)` in one breadboard row and `D33 (SCL)` in another row, then plug both the **1.3" OLED** and **DS3231 RTC** into those two rows. Press the ESP32 **BOOT** button (`GPIO 0`) any time to view the Device Info screen on the OLED.
+
+### 2. Wire-by-Wire Connection Table (Connect One Module at a Time)
+
+#### A. Power Rails (Breadboard)
+| Breadboard Rail | Connect to ESP32 | What uses this rail |
+|---|---|---|
+| **3.3V (+) Rail** | `3V3` pin | 1.3" OLED `VCC`, DS3231 `VCC`, RC522 `3.3V` |
+| **5V Rail** | `VIN` pin | R307S `5V` (Pin 1 / Red), 5V Active Buzzer `VCC` (if 3-pin module) |
+| **GND (−) Rail** | `GND` pin | **Every module's `GND` must connect here** |
+
+> **Warning:** **Never connect RC522 to `VIN` (5V).** It is strictly a **3.3V** device.
+
+#### B. 1.3" I2C OLED Display (SH1106, 128×64)
+> Check the label order on the PCB carefully (`GND, VCC, SCL, SDA`).
+
+| OLED Pin | Connect to ESP32 | Purpose |
+|---|---|---|
+| `GND` | `GND` | Ground |
+| `VCC` | `3V3` | Display power |
+| `SCL` | `GPIO 33` (`D33`) | Shared I2C Clock (with DS3231) |
+| `SDA` | `GPIO 32` (`D32`) | Shared I2C Data (with DS3231) |
+
+#### C. RFID-RC522 Module
+| RC522 Pin | Connect to ESP32 | Purpose |
+|---|---|---|
+| `3.3V` | `3V3` | **3.3V ONLY (never 5V!)** |
+| `GND` | `GND` | Ground |
+| `SDA` (SS) | `GPIO 5` | RFID Chip Select |
+| `SCK` | `GPIO 18` | SPI Clock |
+| `MOSI` | `GPIO 23` | SPI Data Out |
+| `MISO` | `GPIO 19` | SPI Data In |
+| `RST` | `GPIO 27` | RFID Reset |
+| `IRQ` | Leave Unconnected | Not used |
+
+#### D. R307S Fingerprint Sensor (6-Wire Cable)
+> **Important difference from AS608:** Out of the box, the **R307S** uses **5V** on Pin 1 (`5V` / Red wire), not 3.3V. Always count pins 1–6 from the Red wire side on the white plug.
+
+| R307S Pin | Position on Plug | Connect to ESP32 | Note |
+|---|---|---|---|
+| Pin 1 (`5V`) | 1st (Red) | `VIN` (5V) | Powers the R307S internal regulator |
+| Pin 2 (`GND`) | 2nd (Black) | `GND` | Ground |
+| Pin 3 (`TXD`) | 3rd wire | `GPIO 16` (`RX2`) | Sensor TX → ESP32 RX2 |
+| Pin 4 (`RXD`) | 4th wire | `GPIO 17` (`TX2`) | ESP32 TX2 → Sensor RX |
+| Pin 5 (`TOUCH`) | 5th wire | Leave Unconnected | Not needed |
+| Pin 6 (`3.3V`) | 6th wire | Leave Unconnected | Not needed |
+
+> If Serial Monitor prints `NOT FOUND` for the fingerprint sensor, swap the 3rd and 4th wires (`GPIO 16` ↔ `GPIO 17`). Default R307S baud rate is `57600` (already set in `terminal.ino`).
+
+#### E. Active Buzzer
+- **If you have a 3-pin Active Buzzer module (`VCC`, `GND`, `I/O` or `SIG`):**
+  - `VCC` → `3V3` (or `VIN` 5V if labeled 5V)
+  - `GND` → `GND`
+  - `I/O` / `SIG` → `GPIO 25`
+  *(Note: Some cheap 3-pin buzzer modules are active-LOW; if yours beeps continuously when idle, use a 2-pin buzzer or NPN transistor circuit from the main diagram above.)*
+- **If you have a bare 2-pin Active Buzzer (`+` and `−`):**
+  - **Safest (with NPN transistor):** `GPIO 25` → `1 kΩ` → NPN Base, Buzzer `(+)` → `VIN` (5V), Buzzer `(−)` → NPN Collector, NPN Emitter → `GND`.
+  - **Quick test (3.3V buzzer only):** Buzzer `(+)` → `GPIO 25`, Buzzer `(−)` → `GND` (only if it draws < 20 mA).
+
+#### F. DS3231 AT24C32 Real Time Clock (I2C)
+> Shares `GPIO 32 (SDA)` and `GPIO 33 (SCL)` with the 1.3" OLED. Keep the battery installed so offline check-ins keep exact timestamps even if the server is unreachable on boot.
+
+| DS3231 Pin | Connect to ESP32 | Note |
+|---|---|---|
+| `VCC` | `3V3` | 3.3V power |
+| `GND` | `GND` | Ground |
+| `SDA` | `GPIO 32` | Shared I2C Data |
+| `SCL` | `GPIO 33` | Shared I2C Clock |
+| `SQW` / `32K` | Leave Unconnected | Not used |
+
+#### G. Face Recognition (Laptop Webcam — No ESP32-CAM Needed)
+1. Plug your USB webcam into the laptop (or use the laptop's built-in webcam).
+2. In the Admin Dashboard (**Devices**), register a device with ID `FACE-01` and type **Face recognition service**, then copy the API key.
+3. Copy `face-service/.env.example` to `face-service/.env` and paste the key into `DEVICE_KEY`.
+4. Run `face-service`:
+   ```powershell
+   cd f:\X\Smart_Faki\face-service
+   .venv\Scripts\python.exe face_service.py --check
+   .venv\Scripts\python.exe face_service.py
+   ```
+   A live webcam window opens on the laptop. When a student looks at the camera and turns their head slightly left/right, attendance is sent straight to the backend (`http://localhost:5000`).

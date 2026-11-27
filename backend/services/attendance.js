@@ -78,6 +78,9 @@ export async function recordVerification({ student, method, device, eventId, cap
     got.add(method);
     const remaining = factors.filter((f) => !got.has(f));
     if (remaining.length) {
+      if (pendingFactors.size > 200) {
+        for (const [k, v] of pendingFactors) if (v.expires <= now) pendingFactors.delete(k);
+      }
       pendingFactors.set(key, { methods: got, expires: now + FACTOR_WINDOW_MS });
       return { result: 'need_more_factors', student, remaining };
     }
