@@ -4,3 +4,5 @@ dist/
 __pycache__/
 .venv/
 .impeccable/review/
+face-service/models/
+face-service/data/

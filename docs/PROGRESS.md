@@ -12,7 +12,18 @@ Hardware phases 1–6 wait. Software is built first, in this order:
 | S4 | Dashboard: login, layout, students, enrollment | ✅ Done 2026-11-27. Runs on Vite 7 (Vite 8's native binary is blocked by Windows Smart App Control) |
 | S5 | Dashboard: classes/sessions, live attendance (SSE), history + corrections, reports (CSV, print to PDF) | ✅ Done 2026-11-27 |
 | S6 | Dashboard: devices (key shown once), settings, admin profile + password change | ✅ Done 2026-11-27. Audit log is written but has no viewer page yet |
-| S7 | Python face service | Not started |
+| S7 | Python face service (OpenCV YuNet + SFace, head-turn liveness) | ✅ Code done 2026-11-27: 7 unit tests + backend integration pass with fake embeddings. Not yet tried with a real webcam |
+
+### Face service: first run
+1. Dashboard → Devices: register `FACE-01`, type "Face recognition service", copy the key.
+2. `cd face-service`, copy `.env.example` to `.env`, paste the key into `DEVICE_KEY`.
+3. Models (once, ~38 MB):
+   `Invoke-WebRequest https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx -OutFile models\face_detection_yunet_2023mar.onnx`
+   `Invoke-WebRequest https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx -OutFile models\face_recognition_sface_2021dec.onnx`
+   (venv: `python -m venv .venv` then `.venv\Scripts\python -m pip install -r requirements.txt`)
+4. `.venv\Scripts\python face_service.py --check` → camera, backend, enrolled count.
+5. `.venv\Scripts\python face_service.py` → window opens. Enroll from dashboard → Biometric enrollment → Face → Start.
+6. Tests: `.venv\Scripts\python -m unittest test_face_service`.
 
 ### Web part: how to test without hardware
 1. Dashboard: Departments → Courses → Classes → Students.
