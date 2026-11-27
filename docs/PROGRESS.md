@@ -41,6 +41,7 @@ Original phase list (hardware phases resume after S7):
 
 ## Decisions
 - TFT: the 2.4" Uno parallel shield is rejected (too many GPIOs, touch needs ADC2, 5V buffers). Replacement: 3.5" ILI9488 SPI module, 3.3V. TFT SDO/MISO stays unconnected (ILI9488 does not release MISO).
+- Display identified from photos (2026-11-27): "3.5'' TFT SPI 480X320 V1.0" board, XPT2046 touch, ILI9488 per seller (same PCB as LCDWiki MSP3520). Draft pin map lives in README.md; AS608, buzzer and RGB LED rows are still unconfirmed.
 - Face recognition: OpenCV YuNet + SFace (Python).
 - Database: MongoDB Atlas (cloud), chosen 2026-11-27 because Smart App Control blocks the unsigned local mongod.exe. Consequence: the laptop server needs internet to save attendance; the ESP32 offline queue covers short outages. Switching back to local MongoDB = change MONGODB_URI only.
 - Device auth: per-device API key + unique eventId. Plain HTTP on a trusted LAN only (documented limitation).
