@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, qs, useLoad } from '../api.js';
-import { Notice, fmtDateTime } from '../components/ui.jsx';
+import { Notice, Waiting, fmtDateTime } from '../components/ui.jsx';
 import { EnrollmentChips } from './Students.jsx';
 
 const METHODS = [
@@ -71,7 +71,7 @@ export default function Enrollment() {
   }
 
   const s = student.data;
-  if (!s) return <Notice error={student.error} />;
+  if (!s) return <Waiting error={student.error} />;
   const e = s.enrollment ?? {};
   const active = (devices.data ?? []).filter((d) => d.isActive);
   const busy = command?.data.status === 'pending';

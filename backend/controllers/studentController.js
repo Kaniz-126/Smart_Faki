@@ -1,11 +1,11 @@
 import Student from '../models/Student.js';
 import { audit, escapeRegex, httpError, objectId, page, pick } from '../utils/helpers.js';
 
-const FIELDS = ['studentId', 'fullName', 'department', 'batch', 'section', 'email', 'phone'];
+const FIELDS = ['studentId', 'fullName', 'department', 'batch', 'section', 'email', 'phone', 'photo'];
 
 function cleanBody(body) {
   const data = pick(body, FIELDS);
-  for (const k of ['email', 'phone']) if (data[k] === '') data[k] = undefined; // empty input clears the optional field
+  for (const k of ['email', 'phone', 'photo']) if (data[k] === '') data[k] = undefined; // empty input clears the optional field
   return data;
 }
 
@@ -28,14 +28,14 @@ export async function list(req, res) {
 }
 
 export async function get(req, res) {
-  const student = await Student.findById(objectId(req.params.id)).populate('department', 'code name');
+  const student = await Student.findById(objectId(req.params.id)).select('+photo').populate('department', 'code name');
   if (!student) throw httpError(404, 'Student not found');
   res.json({ success: true, data: student });
 }
 
 export async function create(req, res) {
   const student = await Student.create(cleanBody(req.body));
-  await audit(req, 'student.create', 'Student', student._id, pick(student.toObject(), FIELDS));
+  await audit(req, 'student.create', 'Student', student._id, { ...pick(student.toObject(), FIELDS), photo: student.photo && '(set)' });
   res.status(201).json({ success: true, data: student });
 }
 
@@ -46,7 +46,7 @@ export async function update(req, res) {
   const changes = cleanBody(req.body);
   student.set(changes);
   await student.save();
-  await audit(req, 'student.update', 'Student', student._id, changes);
+  await audit(req, 'student.update', 'Student', student._id, { ...changes, ...('photo' in changes && { photo: changes.photo ? '(updated)' : '(removed)' }) });
   res.json({ success: true, data: student });
 }
 

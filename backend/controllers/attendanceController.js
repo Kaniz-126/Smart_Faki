@@ -5,7 +5,7 @@ import Course from '../models/Course.js';
 import Department from '../models/Department.js';
 import Device from '../models/Device.js';
 import Student from '../models/Student.js';
-import { classIdsFor, populateForLive } from '../services/attendance.js';
+import { classIdsFor, populateForLive, rosterFilter } from '../services/attendance.js';
 import { audit, dateKey, httpError, objectId, page } from '../utils/helpers.js';
 import { broadcast } from '../utils/live.js';
 
@@ -60,6 +60,45 @@ export async function correct(req, res) {
   const populated = await populateForLive(Attendance.findById(record._id)).populate('correctedBy', 'name');
   broadcast('attendance', populated);
   res.json({ success: true, data: populated });
+}
+
+// Admin marks a student by hand (e.g. card forgotten). Same one-record-per-session rule as the terminals.
+export async function manual(req, res) {
+  const { session: sessionId, studentId, status, note } = req.body ?? {};
+  if (!STATUSES.includes(status)) throw httpError(400, 'Status must be present, late, absent or excused');
+  if (typeof note !== 'string' || !note.trim()) throw httpError(400, 'A reason is required for a manual entry');
+
+  const session = await ClassSession.findById(objectId(sessionId, 'session'));
+  if (!session) throw httpError(404, 'Session not found');
+  const student = await Student.findOne({ studentId: String(studentId ?? '').trim().toUpperCase() });
+  if (!student) throw httpError(404, 'No student with that ID');
+  const roster = await rosterFilter(session.class);
+  const inClass = student.status === 'active' && student.department.equals(roster.department) && student.batch === roster.batch && student.section === roster.section;
+  if (!inClass) throw httpError(400, `${student.studentId} is not an active student of this class`);
+
+  const now = new Date();
+  let record;
+  try {
+    record = await Attendance.create({
+      student: student._id,
+      session: session._id,
+      class: session.class,
+      attendanceDate: session.date,
+      checkInTime: ['present', 'late'].includes(status) ? now : undefined,
+      receivedAt: now,
+      methods: ['manual'],
+      status,
+      correctedBy: req.admin._id,
+      correctionNote: note.trim().slice(0, 300),
+    });
+  } catch (err) {
+    if (err.code === 11000) throw httpError(409, `${student.studentId} already has a record for this session. Use Correct in Attendance history.`);
+    throw err;
+  }
+  await audit(req, 'attendance.manual', 'Attendance', record._id, { student: student.studentId, session: session._id, status, note: record.correctionNote });
+  const populated = await populateForLive(Attendance.findById(record._id)).populate('correctedBy', 'name');
+  broadcast('attendance', populated);
+  res.status(201).json({ success: true, data: populated });
 }
 
 export async function summary(req, res) {

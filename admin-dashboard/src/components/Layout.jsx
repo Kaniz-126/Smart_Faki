@@ -22,6 +22,8 @@ const NAV = [
   { group: 'System', items: [
     { to: '/devices', label: 'Devices' },
     { to: '/settings', label: 'Attendance settings' },
+    { to: '/admins', label: 'Admins', superadmin: true },
+    { to: '/audit', label: 'Audit log', superadmin: true },
   ] },
 ];
 
@@ -40,7 +42,7 @@ export default function Layout() {
           {NAV.map((g) => (
             <div className="nav-group" key={g.group}>
               <h2>{g.group}</h2>
-              {g.items.map((item) => (
+              {g.items.filter((item) => !item.superadmin || admin.role === 'superadmin').map((item) => (
                 <NavLink key={item.to} to={item.to} end={item.end}>
                   {item.label}
                 </NavLink>

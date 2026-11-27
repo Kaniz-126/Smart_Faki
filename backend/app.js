@@ -6,7 +6,7 @@ import deviceRoutes from './routes/device.js';
 import { errorHandler } from './middleware/error.js';
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '300kb' })); // room for a small student photo
 
 app.get('/api/health', (req, res) => {
   res.json({ success: true, data: { server: 'ok', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' } });

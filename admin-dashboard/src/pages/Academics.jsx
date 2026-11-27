@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { api, useLoad } from '../api.js';
-import { Badge, Notice, Select, classLabel, toOptions } from '../components/ui.jsx';
+import { Badge, Notice, Select, Waiting, classLabel, toOptions } from '../components/ui.jsx';
 
 // One list + one form (add or edit) for departments, courses and classes.
 function Resource({ title, path, fields, columns, rowActions }) {
@@ -38,7 +39,18 @@ function Resource({ title, path, fields, columns, rowActions }) {
       <form className="panel toolbar" onSubmit={onSubmit} key={editing?._id ?? 'new'}>
         {fields.map((f) =>
           f.options ? (
-            <Select key={f.name} label={f.label} name={f.name} required defaultValue={editing ? (editing[f.name]?._id ?? editing[f.name]) : ''} options={f.options} />
+            <Select
+              key={f.name}
+              label={f.label}
+              name={f.name}
+              required
+              defaultValue={editing ? (editing[f.name]?._id ?? editing[f.name]) : ''}
+              // Keep the current choice visible when editing a row whose parent was deactivated.
+              options={editing && !f.options.some((o) => o.value === (editing[f.name]?._id ?? editing[f.name])) && editing[f.name]?._id
+                ? [{ value: editing[f.name]._id, label: `${editing[f.name].code} (inactive)` }, ...f.options]
+                : f.options}
+              empty={f.empty}
+            />
           ) : (
             <label key={f.name} className={f.grow ? 'grow' : undefined}>
               {f.label}
@@ -87,8 +99,8 @@ export function Departments() {
 }
 
 export function Courses() {
-  const departments = useLoad('/departments').data;
-  if (!departments) return null;
+  const departments = useLoad('/departments');
+  if (!departments.data) return <Waiting error={departments.error} />;
   return (
     <Resource
       title="Courses"
@@ -96,7 +108,12 @@ export function Courses() {
       fields={[
         { name: 'code', label: 'Code', placeholder: 'CSE-101', size: 10 },
         { name: 'title', label: 'Title', placeholder: 'Structured Programming', grow: true },
-        { name: 'department', label: 'Department', options: toOptions(departments, (d) => d.code) },
+        {
+          name: 'department',
+          label: 'Department',
+          options: toOptions(departments.data, (d) => d.code),
+          empty: <>No active departments. <Link to="/departments">Add one first.</Link></>,
+        },
       ]}
       columns={[
         { label: 'Code', render: (r) => <span className="mono">{r.code}</span> },
@@ -108,9 +125,9 @@ export function Courses() {
 }
 
 export function Classes() {
-  const courses = useLoad('/courses').data;
+  const courses = useLoad('/courses');
   const [error, setError] = useState('');
-  if (!courses) return null;
+  if (!courses.data) return <Waiting error={courses.error} />;
 
   async function openSession(row) {
     try {
@@ -129,7 +146,12 @@ export function Classes() {
         title="Classes & sessions"
         path="/classes"
         fields={[
-          { name: 'course', label: 'Course', options: toOptions(courses, (c) => `${c.code} · ${c.title}`) },
+          {
+            name: 'course',
+            label: 'Course',
+            options: toOptions(courses.data, (c) => `${c.code} · ${c.title}`),
+            empty: <>No active courses. <Link to="/courses">Add one first.</Link></>,
+          },
           { name: 'batch', label: 'Batch', placeholder: '2024', size: 6 },
           { name: 'section', label: 'Section', placeholder: 'A', size: 4 },
         ]}

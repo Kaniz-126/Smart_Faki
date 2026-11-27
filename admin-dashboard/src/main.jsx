@@ -16,6 +16,8 @@ import Reports from './pages/Reports.jsx';
 import Devices from './pages/Devices.jsx';
 import Settings from './pages/Settings.jsx';
 import Profile from './pages/Profile.jsx';
+import Admins from './pages/Admins.jsx';
+import Audit from './pages/Audit.jsx';
 import './styles.css';
 
 function Protected({ children }) {
@@ -45,6 +47,8 @@ createRoot(document.getElementById('root')).render(
             <Route path="/reports" element={<Reports />} />
             <Route path="/devices" element={<Devices />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/admins" element={<Admins />} />
+            <Route path="/audit" element={<Audit />} />
             <Route path="/profile" element={<Profile />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

@@ -117,6 +117,27 @@ test('full attendance flow', { skip, timeout: 120_000 }, async () => {
   assert.deepEqual(first.remaining, ['fingerprint']);
   assert.equal((await scan('evt-00000011', { type: 'fingerprint', templateId: 2 })).data.result, 'marked');
 
+  // Manual entry by an admin
+  const open = (await req('GET', '/api/sessions?status=open')).data[0];
+  const manual = (body) => req('POST', '/api/attendance/manual', { session: open._id, ...body });
+  assert.equal((await manual({ studentId: 'cse-002', status: 'present' })).status, 400); // reason required
+  assert.equal((await manual({ studentId: 'XYZ-999', status: 'present', note: 'x' })).status, 404);
+  const m = await manual({ studentId: 'cse-002', status: 'present', note: 'Forgot card' });
+  assert.equal(m.status, 201);
+  assert.deepEqual(m.data.methods, ['manual']);
+  assert.equal((await manual({ studentId: 'CSE-002', status: 'late', note: 'again' })).status, 409);
+
+  // Admin management: nobody can lock themselves out
+  const me = (await req('GET', '/api/admins')).data[0];
+  assert.equal((await req('PATCH', `/api/admins/${me._id}`, { isActive: false })).status, 400);
+  assert.equal((await req('POST', '/api/admins', { username: 'clerk', name: 'Clerk', password: 'short' })).status, 400);
+  assert.equal((await req('POST', '/api/admins', { username: 'clerk', name: 'Clerk', password: 'longenough' })).data.role, 'admin');
+  assert.ok((await req('GET', '/api/audit?action=attendance.')).data.items.some((l) => l.action === 'attendance.manual'));
+
+  // Photo validation
+  assert.equal((await req('PATCH', `/api/students/${s1._id}`, { photo: 'data:text/html;base64,PHNjcmlwdD4=' })).status, 400);
+  assert.equal((await req('PATCH', `/api/students/${s1._id}`, { photo: 'data:image/jpeg;base64,/9j/4AAQ' })).status, 200);
+
   adminToken = null;
   assert.equal((await req('GET', '/api/students')).status, 401);
 });

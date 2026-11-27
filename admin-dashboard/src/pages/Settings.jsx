@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, useLoad } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Notice } from '../components/ui.jsx';
+import { Notice, Waiting } from '../components/ui.jsx';
 
 const METHODS = [
   { key: 'rfid', label: 'RFID card' },
@@ -15,7 +15,7 @@ export default function Settings() {
   const { data, error, reload } = useLoad('/settings');
   const [message, setMessage] = useState({});
 
-  if (!data) return <Notice error={error} />;
+  if (!data) return <Waiting error={error} />;
 
   async function onSubmit(e) {
     e.preventDefault();

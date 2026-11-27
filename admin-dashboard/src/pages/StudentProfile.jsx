@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, useLoad } from '../api.js';
-import { Badge, METHOD_LABEL, Notice, classLabel, fmtDateTime, fmtTime } from '../components/ui.jsx';
+import { Badge, METHOD_LABEL, Notice, Waiting, classLabel, fmtDateTime, fmtTime } from '../components/ui.jsx';
 
 export default function StudentProfile() {
   const { id } = useParams();
@@ -11,7 +11,7 @@ export default function StudentProfile() {
   const [error, setError] = useState('');
 
   const s = student.data;
-  if (!s) return <Notice error={student.error} />;
+  if (!s) return <Waiting error={student.error} />;
   const e = s.enrollment ?? {};
   const stats = report.data?.[0];
 
@@ -32,6 +32,7 @@ export default function StudentProfile() {
   return (
     <>
       <header className="page-head">
+        {s.photo && <img className="avatar" src={s.photo} alt="" />}
         <h1>{s.fullName}</h1>
         <p className="mono">{s.studentId}</p>
         <Badge status={s.status}>{s.status[0].toUpperCase() + s.status.slice(1)}</Badge>

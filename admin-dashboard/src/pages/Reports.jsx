@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from 'react-router';
 import { qs, useLoad } from '../api.js';
-import { Notice, Select, STATUS_LABEL, classLabel, toOptions } from '../components/ui.jsx';
+import { Notice, Select, STATUS_LABEL, Waiting, classLabel, toOptions } from '../components/ui.jsx';
 
 const iso = (d) => d.toLocaleDateString('en-CA');
 function presetRange(preset) {
@@ -13,10 +13,9 @@ function presetRange(preset) {
 
 // Date, department, course, class and status filters shared by History and Reports.
 export function FilterFields({ values }) {
-  const departments = useLoad('/departments').data;
-  const courses = useLoad('/courses').data;
-  const classes = useLoad('/classes').data;
-  if (!departments || !courses || !classes) return <span className="muted">Loading filters…</span>;
+  const lists = [useLoad('/departments'), useLoad('/courses'), useLoad('/classes')];
+  const [departments, courses, classes] = lists.map((l) => l.data);
+  if (!departments || !courses || !classes) return <Waiting error={lists.find((l) => l.error)?.error} />;
   return (
     <>
       <label>From<input type="date" name="from" defaultValue={values.from} /></label>

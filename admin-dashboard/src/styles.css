@@ -200,7 +200,8 @@ a.btn-primary { text-decoration: none; display: inline-block; }
 .toolbar label { min-width: 0; }
 .toolbar .grow { flex: 1 1 14rem; }
 .toolbar input:not([type='checkbox']), .toolbar select { width: 100%; height: 2.6rem; }
-.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem 1.25rem; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem 1.25rem; align-items: start; }
+.form-grid label > input, .form-grid label > select { width: 100%; height: 2.6rem; }
 .form-actions { grid-column: 1 / -1; display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
 .stack { display: grid; gap: 0.9rem; align-content: start; }
 .stack h2 { margin-bottom: 0; }
@@ -268,6 +269,26 @@ td.actions .btn + .btn { margin-left: 0.4rem; }
 .check input { width: 1.05rem; height: 1.05rem; }
 .checks-row { display: flex; gap: 1.25rem; flex-wrap: wrap; }
 fieldset:disabled { opacity: 0.7; }
+
+.field-hint { font-weight: 400; color: var(--ink-2); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Student photo */
+.avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; align-self: center; background: var(--sunken); }
+.avatar.large { width: 72px; height: 72px; }
+.avatar.empty { display: inline-block; border: 1px dashed var(--line); }
+.photo-field { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.photo-field .label { font-weight: 550; font-size: 0.9rem; width: 100%; }
+
+/* Manual attendance and inline row forms */
+.session-list li { flex-wrap: wrap; }
+.manual { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; padding: 0.75rem; background: var(--sunken); border-radius: 8px; }
+.manual .grow { flex: 1 1 10rem; }
+.manual input, .manual select { height: 2.4rem; }
+form.inline { display: inline-flex; gap: 0.4rem; align-items: center; }
+form.inline input { width: 10rem; padding: 0.4rem 0.6rem; }
+td.details { font-size: 0.85rem; color: var(--ink-2); max-width: 34rem; overflow-wrap: anywhere; }
 
 .print-only { display: none; }
 @media print {

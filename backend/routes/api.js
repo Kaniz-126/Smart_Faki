@@ -11,6 +11,7 @@ import * as attendance from '../controllers/attendanceController.js';
 import * as devices from '../controllers/deviceController.js';
 import * as enrollment from '../controllers/enrollmentController.js';
 import * as settings from '../controllers/settingsController.js';
+import * as admins from '../controllers/adminController.js';
 import { liveStream } from '../utils/live.js';
 
 const router = Router();
@@ -47,6 +48,7 @@ router.post('/sessions', sessions.open);
 router.post('/sessions/:id/close', sessions.close);
 
 router.get('/attendance', attendance.list);
+router.post('/attendance/manual', attendance.manual);
 router.patch('/attendance/:id', attendance.correct);
 router.get('/reports', attendance.report);
 router.get('/dashboard/summary', attendance.summary);
@@ -62,5 +64,10 @@ router.post('/devices/:id/rotate-key', superadmin, devices.rotateKey);
 
 router.get('/settings', settings.get);
 router.put('/settings', superadmin, settings.update);
+
+router.get('/admins', superadmin, admins.list);
+router.post('/admins', superadmin, admins.create);
+router.patch('/admins/:id', superadmin, admins.update);
+router.get('/audit', superadmin, admins.auditLog);
 
 export default router;
