@@ -6,3 +6,4 @@ __pycache__/
 .impeccable/review/
 face-service/models/
 face-service/data/
+firmware/terminal/config.h
