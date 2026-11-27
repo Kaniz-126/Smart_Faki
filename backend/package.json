@@ -1,0 +1,20 @@
+{
+  "name": "smart-attendance-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env server.js",
+    "dev": "node --env-file=.env --watch server.js",
+    "create-admin": "node --env-file=.env scripts/createAdmin.js",
+    "device": "node --env-file=.env scripts/simulateDevice.js",
+    "test": "node --env-file-if-exists=.env --test"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.13.1"
+  }
+}
