@@ -390,3 +390,105 @@ I2C SCL: OLED + DS3231 ◄── D33 ─┤ 7     24 ├─ D18 (GPIO18)├─�
    .venv\Scripts\python.exe face_service.py
    ```
    A live webcam window opens on the laptop. When a student looks at the camera and turns their head slightly left/right, attendance is sent straight to the backend (`http://localhost:5000`).
+
+---
+
+## Complete Software Setup Guide (Any New PC / University Demo)
+
+### Prerequisites
+- **Node.js** (v20+ / v24)
+- **Python 3.12** (recommended for OpenCV `face-service`)
+- **Arduino IDE** with **ESP32 board package** installed
+
+---
+
+### Step 1: Backend & Database (`backend/`)
+```powershell
+cd backend
+npm install
+copy .env.example .env
+```
+1. Open `backend/.env` and set:
+   - `MONGODB_URI` (your MongoDB Atlas connection string — make sure your current public IP is whitelisted in **MongoDB Atlas → Network Access**, and turn off VPN / Cloudflare WARP if you see `SSL alert number 80` or `MongooseServerSelectionError`).
+   - `JWT_SECRET` (any long random string).
+2. Create the first superadmin account (once per database):
+   ```powershell
+   npm run create-admin -- admin "Admin Name" superadmin
+   ```
+3. Start the backend server:
+   ```powershell
+   npm run dev
+   ```
+   *(Keep this terminal running. Once `admin-dashboard` is built in Step 2, the backend serves both the API and the dashboard at `http://localhost:5000`.)*
+
+---
+
+### Step 2: Admin Dashboard (`admin-dashboard/`)
+```powershell
+cd admin-dashboard
+npm install
+npm run build
+```
+- After `npm run build`, open **`http://localhost:5000`** in your browser and sign in.
+- *(For frontend development with hot reload, run `npm run dev` and open `http://localhost:5173` instead.)*
+
+---
+
+### Step 3: Allow Port `5000` in Windows Firewall (Once per PC)
+Without this rule, the ESP32 connects to Wi-Fi but shows **Offline** on the dashboard. Run once in an **Administrator PowerShell**:
+```powershell
+New-NetFirewallRule -DisplayName "Smart Attendance backend" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Any
+```
+
+---
+
+### Step 4: Register Devices in the Dashboard
+Open **Devices** on the dashboard and register two devices:
+1. **ESP32 Terminal:** Device ID `TERMINAL-001` (or `XDS`), Type **`ESP32 terminal`** → copy the generated API key.
+2. **Webcam Face Service:** Device ID `FACE-01`, Type **`Face recognition service`** → copy the generated API key.
+
+---
+
+### Step 5: ESP32 Firmware (`firmware/terminal/`)
+1. In **Arduino IDE → Library Manager**, install:
+   - `Adafruit SH110X` (and accept `Adafruit GFX Library` dependency)
+   - `MFRC522`
+   - `Adafruit Fingerprint Sensor Library`
+   - `ArduinoJson` (v7)
+2. Copy `firmware/terminal/config.example.h` to `firmware/terminal/config.h` and fill in:
+   - `WIFI_SSID` & `WIFI_PASSWORD` (**must be 2.4 GHz**; ESP32 cannot join 5 GHz).
+   - `SERVER_URL`: run `ipconfig` on the laptop running `backend`, take its **IPv4 Address**, and set `"http://<LAPTOP_IPV4>:5000"`.
+   - `DEVICE_ID` & `DEVICE_KEY` from Step 4.
+3. Open `firmware/terminal/terminal.ino`, select **ESP32 Dev Module** and the COM port, then click **Upload**.
+4. Open **Serial Monitor** at `115200` baud and press **EN** to confirm `RC522: OK`, `R307S/AS608: OK`, `DS3231 RTC: OK`, and `Server: online`.
+
+---
+
+### Step 6: Face Recognition Service (`face-service/`)
+```powershell
+cd face-service
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+mkdir models
+Invoke-WebRequest https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx -OutFile models\face_detection_yunet_2023mar.onnx
+Invoke-WebRequest https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx -OutFile models\face_recognition_sface_2021dec.onnx
+copy .env.example .env
+```
+1. Open `face-service/.env` and paste the `FACE-01` key into `DEVICE_KEY`.
+2. Close OBS / virtual camera or any other app using the webcam.
+3. Verify and start:
+   ```powershell
+   .venv\Scripts\python.exe face_service.py --check
+   .venv\Scripts\python.exe face_service.py
+   ```
+   *(If `--check` opens a black/virtual camera instead of your webcam, try `CAMERA_INDEX=1` or `2` in `face-service/.env`.)*
+
+---
+
+### Moving to Another PC / University Demo Checklist
+When switching laptops or Wi-Fi networks (e.g. university viva):
+1. **Use a 2.4 GHz mobile hotspot:** Connect both the host laptop and ESP32 to the same phone hotspot (campus Wi-Fi often blocks device-to-device traffic via Client/AP Isolation).
+2. **Update IP & re-upload ESP32:** Run `ipconfig` on the new laptop → put the new IPv4 into `firmware/terminal/config.h` (`SERVER_URL`) → **re-upload `terminal.ino`**.
+3. **Firewall:** Run the Step 3 `New-NetFirewallRule` command on the new laptop.
+4. **MongoDB Atlas:** Ensure the hotspot's IP is allowed in Atlas **Network Access** (or temporarily allow `0.0.0.0/0` during the demo).
+5. **Match Device Keys:** Use the same `backend/.env` Atlas DB (or update `config.h` and `face-service/.env` if registering new devices).
